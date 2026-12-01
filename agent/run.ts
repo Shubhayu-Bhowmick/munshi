@@ -42,9 +42,13 @@ async function systemPrompt(userId: string) {
   ].join('\n');
 }
 
+export type PendingCard = { actionId: string; summary: string };
+
 export type AgentResult =
   | { kind: 'reply'; text: string }
-  | { kind: 'awaiting_approval'; actionId: string; summary: string };
+  // Plural: the model can emit several gated calls in one turn (parallel tool
+  // use is on by default). Keeping only the first silently dropped the rest.
+  | { kind: 'awaiting_approval'; actions: PendingCard[] };
 
 /**
  * Runs until the model either answers or reaches for something that needs
@@ -60,23 +64,32 @@ export async function run(
   const history: Turn[] = [{ role: 'user', content: userText }];
 
   for (let step = 0; step < MAX_STEPS; step++) {
-    const { text, toolCalls } = await complete({ system, messages: history, tools });
+    const { text, toolCalls, usage } = await complete({ system, messages: history, tools });
+
+    // Rule 6 check. cacheRead staying 0 across turns means the prompt never
+    // cached and the input bill is ~10x — see the note on Usage.
+    console.log(
+      `[llm] step=${step} in=${usage.input} out=${usage.output} ` +
+        `cacheRead=${usage.cacheRead} cacheWrite=${usage.cacheWrite}`,
+    );
 
     if (!toolCalls.length) return { kind: 'reply', text: text || 'Done.' };
 
-    const gated = toolCalls.find((c) => NEEDS_APPROVAL.has(c.name));
-    if (gated) {
-      const actionId = randomUUID();
-      const summary = describe(gated.name, gated.args);
-      await db.insert(pendingActions).values({
-        id: actionId,
+    const gated = toolCalls.filter((c) => NEEDS_APPROVAL.has(c.name));
+    if (gated.length) {
+      const rows = gated.map((c) => ({
+        id: randomUUID(),
         userId,
         messageId,
-        tool: gated.name,
-        args: gated.args,
-        summary,
-      });
-      return { kind: 'awaiting_approval', actionId, summary };
+        tool: c.name,
+        args: c.args,
+        summary: describe(c.name, c.args),
+      }));
+      await db.insert(pendingActions).values(rows);
+      return {
+        kind: 'awaiting_approval',
+        actions: rows.map((r) => ({ actionId: r.id, summary: r.summary })),
+      };
     }
 
     // Read-only tools run inline and feed back into the loop.
@@ -117,13 +130,30 @@ export async function run(
 
 /** The resume point. Called when the user taps yes on an approval card. */
 export async function approve(userId: string, actionId: string): Promise<string> {
+  // Atomic claim. A plain read-then-execute races: Telegram retries, and a
+  // double-tap on Yes arrives as two *different* update_ids, so the webhook's
+  // dedupe does not cover it. Both callers would read 'pending' and both would
+  // send the email. Only the writer that flips the row out of 'pending' here
+  // is allowed to execute it.
   const [action] = await db
-    .select()
-    .from(pendingActions)
-    .where(and(eq(pendingActions.id, actionId), eq(pendingActions.userId, userId)));
+    .update(pendingActions)
+    .set({ status: 'approved' })
+    .where(
+      and(
+        eq(pendingActions.id, actionId),
+        eq(pendingActions.userId, userId),
+        eq(pendingActions.status, 'pending'),
+      ),
+    )
+    .returning();
 
-  if (!action) return 'That request expired.';
-  if (action.status !== 'pending') return `Already ${action.status}.`;
+  if (!action) {
+    const [existing] = await db
+      .select()
+      .from(pendingActions)
+      .where(and(eq(pendingActions.id, actionId), eq(pendingActions.userId, userId)));
+    return existing ? `Already ${existing.status}.` : 'That request expired.';
+  }
 
   try {
     const token = await googleToken(userId);

@@ -1,4 +1,5 @@
 import { desc, eq } from 'drizzle-orm';
+import { redirect } from 'next/navigation';
 import { Trash2 } from 'lucide-react';
 import { db, preferences } from '@/db';
 import { currentUser } from '@/lib/session';
@@ -17,7 +18,8 @@ const EXAMPLES = [
 ];
 
 export default async function InstructionsPage() {
-  const user = (await currentUser())!;
+  const user = await currentUser();
+  if (!user) redirect('/');
   const rows = await db
     .select()
     .from(preferences)

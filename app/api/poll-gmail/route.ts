@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db, messages, pollState, telegramLinks, users } from '@/db';
 import { gmail } from '@/lib/google';
-import { sendApproval, sendMessage } from '@/lib/telegram';
+import { escapeHtml, sendApproval, sendMessage } from '@/lib/telegram';
 import { run } from '@/agent/run';
 
 export const maxDuration = 300;
@@ -79,9 +79,9 @@ async function pollOne(userId: string, token: string): Promise<number> {
     );
 
     if (result.kind === 'awaiting_approval') {
-      await sendApproval(link.chatId, result.actionId, result.summary);
+      for (const a of result.actions) await sendApproval(link.chatId, a.actionId, a.summary);
     } else if (!/^no action/i.test(result.text.trim())) {
-      await sendMessage(link.chatId, result.text);
+      await sendMessage(link.chatId, escapeHtml(result.text));
     }
     handled++;
   }

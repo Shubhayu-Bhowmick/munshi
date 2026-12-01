@@ -6,7 +6,9 @@ import Anthropic from '@anthropic-ai/sdk';
  * one file, not a refactor.
  */
 const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-const MODEL = process.env.LLM_MODEL ?? 'claude-haiku-5-5';
+const MODEL = process.env.LLM_MODEL ?? 'claude-haiku-4-5';
+// Haiku 4.5 is a 200K-context model, not 1M — rule 5 (reason in English) and
+// summarising old state are load-bearing here, not just cost hygiene.
 
 export type Tool = {
   name: string;
@@ -19,6 +21,19 @@ export type Tool = {
 };
 
 export type ToolCall = { id: string; name: string; args: Record<string, unknown> };
+
+/**
+ * Rule 6 is the cost budget, and caching fails *silently* — a prefix below the
+ * model's minimum cacheable size just never caches. If `cacheRead` stays 0
+ * across turns, the system prompt is too short or something upstream of it
+ * changed, and the bill is 10x what it should be.
+ */
+export type Usage = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+};
 export type Turn = Anthropic.MessageParam;
 
 export async function complete(opts: {
@@ -26,7 +41,7 @@ export async function complete(opts: {
   messages: Turn[];
   tools?: Tool[];
   maxTokens?: number;
-}): Promise<{ text: string; toolCalls: ToolCall[] }> {
+}): Promise<{ text: string; toolCalls: ToolCall[]; usage: Usage }> {
   const res = await client.messages.create({
     model: MODEL,
     max_tokens: opts.maxTokens ?? 1024,
@@ -47,5 +62,12 @@ export async function complete(opts: {
     .filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use')
     .map((b) => ({ id: b.id, name: b.name, args: (b.input ?? {}) as Record<string, unknown> }));
 
-  return { text, toolCalls };
+  const usage: Usage = {
+    input: res.usage.input_tokens,
+    output: res.usage.output_tokens,
+    cacheRead: res.usage.cache_read_input_tokens ?? 0,
+    cacheWrite: res.usage.cache_creation_input_tokens ?? 0,
+  };
+
+  return { text, toolCalls, usage };
 }

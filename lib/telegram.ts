@@ -11,8 +11,33 @@ async function call<T>(method: string, body: unknown): Promise<T> {
   return json.result;
 }
 
+/**
+ * Escape text that is going into an HTML-parsed message. Model output and
+ * voice transcripts are not trusted markup — one stray `<` or `&` makes
+ * Telegram reject the whole send with a 400, which then throws.
+ *
+ * Only for untrusted text. Anything deliberately carrying markup (the approval
+ * card from `describe()`) is already escaped at the point it was built.
+ */
+export const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 export function sendMessage(chatId: number | string, text: string) {
   return call('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML' });
+}
+
+/**
+ * Best-effort send for error paths. Reporting a failure must never *be* a
+ * failure: if this throws inside a catch block the route 500s, Telegram
+ * retries, the update_id dedupe rejects the retry, and the user is told
+ * nothing at all while the work has already happened.
+ */
+export async function trySendMessage(chatId: number | string, text: string) {
+  try {
+    await sendMessage(chatId, text);
+  } catch (err) {
+    console.error('telegram notify failed', err);
+  }
 }
 
 /** The approval card. Short enough to read on a phone, two taps to resolve. */
