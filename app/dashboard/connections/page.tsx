@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { redirect } from 'next/navigation';
 import { Check, X } from 'lucide-react';
 import { db, linkCodes, telegramLinks } from '@/db';
 import { currentUser } from '@/lib/session';
@@ -24,7 +25,8 @@ function Status({ ok, children }: { ok: boolean; children: React.ReactNode }) {
 }
 
 export default async function ConnectionsPage() {
-  const user = (await currentUser())!;
+  const user = await currentUser();
+  if (!user) redirect('/');
 
   const [[link], [code]] = await Promise.all([
     db.select().from(telegramLinks).where(eq(telegramLinks.userId, user.id)),

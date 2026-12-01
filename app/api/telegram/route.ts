@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db, linkCodes, messages, telegramLinks, updates } from '@/db';
-import { answerCallback, downloadVoice, sendApproval, sendMessage } from '@/lib/telegram';
+import { answerCallback, downloadVoice, escapeHtml, sendApproval, sendMessage, trySendMessage } from '@/lib/telegram';
 import { transcribe } from '@/lib/sarvam';
 import { approve, reject, run } from '@/agent/run';
 
@@ -31,7 +31,7 @@ export async function POST(req: Request) {
   } catch (err) {
     console.error('telegram handler failed', err);
     const chatId = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id;
-    if (chatId) await sendMessage(chatId, `Something broke: ${(err as Error).message}`);
+    if (chatId) await trySendMessage(chatId, escapeHtml(`Something broke: ${(err as Error).message}`));
   }
 
   return Response.json({ ok: true });
@@ -58,7 +58,8 @@ async function handleApproval(q: {
   const reply = verb === 'ok' ? await approve(userId, actionId) : await reject(userId, actionId);
 
   await answerCallback(q.id, reply);
-  await sendMessage(chatId, reply);
+  // `reply` can carry a raw error message from the tool — escape it.
+  await sendMessage(chatId, escapeHtml(reply));
 }
 
 async function handleMessage(msg: {
@@ -94,7 +95,7 @@ async function handleMessage(msg: {
     text = out.english;
     original = out.original;
     lang = out.lang;
-    await sendMessage(chatId, `🎙 <i>${original}</i>`);
+    await sendMessage(chatId, `🎙 <i>${escapeHtml(original)}</i>`);
   }
 
   if (!text.trim()) return;
@@ -117,8 +118,8 @@ async function handleMessage(msg: {
     original ? `${text}\n\n(said in ${lang}: ${original})` : text,
   );
 
-  if (result.kind === 'reply') await sendMessage(chatId, result.text);
-  else await sendApproval(chatId, result.actionId, result.summary);
+  if (result.kind === 'reply') await sendMessage(chatId, escapeHtml(result.text));
+  else for (const a of result.actions) await sendApproval(chatId, a.actionId, a.summary);
 }
 
 /** Binds this chat to an account using a one-time code from the dashboard. */

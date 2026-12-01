@@ -1,4 +1,5 @@
 import { asc, eq } from 'drizzle-orm';
+import { redirect } from 'next/navigation';
 import { Trash2 } from 'lucide-react';
 import { db, contacts } from '@/db';
 import { currentUser } from '@/lib/session';
@@ -11,7 +12,8 @@ import { addContact, deleteContact } from '../actions';
 export const instant = false;
 
 export default async function ContactsPage() {
-  const user = (await currentUser())!;
+  const user = await currentUser();
+  if (!user) redirect('/');
   const rows = await db
     .select()
     .from(contacts)

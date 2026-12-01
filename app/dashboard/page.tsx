@@ -1,4 +1,5 @@
 import { desc, eq } from 'drizzle-orm';
+import { redirect } from 'next/navigation';
 import { Clock, Mic, Mail } from 'lucide-react';
 import { db, messages, pendingActions } from '@/db';
 import { currentUser } from '@/lib/session';
@@ -24,7 +25,8 @@ function when(d: Date) {
 }
 
 export default async function ActivityPage() {
-  const user = (await currentUser())!;
+  const user = await currentUser();
+  if (!user) redirect('/');
 
   const [actions, recent] = await Promise.all([
     db.select().from(pendingActions)
