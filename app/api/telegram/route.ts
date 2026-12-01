@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { db, messages, telegramLinks, updates, users } from '@/db';
+import { db, linkCodes, messages, telegramLinks, updates } from '@/db';
 import { answerCallback, downloadVoice, sendApproval, sendMessage } from '@/lib/telegram';
 import { transcribe } from '@/lib/sarvam';
 import { approve, reject, run } from '@/agent/run';
@@ -70,12 +70,16 @@ async function handleMessage(msg: {
 }) {
   const chatId = msg.chat.id;
 
-  // /link CODE — binds this chat to an account.
+  // /link CODE — binds this chat to an account. Code comes from the dashboard.
   if (msg.text?.startsWith('/link ')) return handleLink(chatId, msg.text.slice(6).trim());
+  if (msg.text === '/start') {
+    await sendMessage(chatId, 'Hi. Open your Munshi dashboard, generate a link code, and send it here as <code>/link CODE</code>.');
+    return;
+  }
 
   const userId = await userFor(chatId);
   if (!userId) {
-    await sendMessage(chatId, 'Not linked yet. Send <code>/link YOUR-EMAIL</code> to get started.');
+    await sendMessage(chatId, 'Not linked yet. Generate a code in your dashboard and send <code>/link CODE</code>.');
     return;
   }
 
@@ -117,15 +121,24 @@ async function handleMessage(msg: {
   else await sendApproval(chatId, result.actionId, result.summary);
 }
 
-/** v1 link flow: match on email. Replace with a one-time code once the dashboard exists. */
-async function handleLink(chatId: number, email: string) {
-  const [user] = await db.select().from(users).where(eq(users.email, email.toLowerCase()));
-  if (!user) {
-    await sendMessage(chatId, 'No account with that email.');
+/** Binds this chat to an account using a one-time code from the dashboard. */
+async function handleLink(chatId: number, code: string) {
+  const [row] = await db
+    .select()
+    .from(linkCodes)
+    .where(eq(linkCodes.code, code.toUpperCase()));
+
+  if (!row) {
+    await sendMessage(chatId, 'That code is not valid. Generate a fresh one in your dashboard.');
     return;
   }
+
   await db.insert(telegramLinks)
-    .values({ chatId: String(chatId), userId: user.id })
-    .onConflictDoUpdate({ target: telegramLinks.chatId, set: { userId: user.id } });
-  await sendMessage(chatId, `Linked. Send me a voice note.`);
+    .values({ chatId: String(chatId), userId: row.userId })
+    .onConflictDoUpdate({ target: telegramLinks.chatId, set: { userId: row.userId } });
+
+  // One-time: burn it so a leaked code cannot be reused.
+  await db.delete(linkCodes).where(eq(linkCodes.code, row.code));
+
+  await sendMessage(chatId, 'Linked. Send me a voice note.');
 }

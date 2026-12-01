@@ -114,3 +114,10 @@ export const pollState = pgTable('poll_state', {
   userId: text('user_id').primaryKey(),
   lastRunAt: timestamp('last_run_at').defaultNow().notNull(),
 });
+
+/** One-time codes for binding a Telegram chat to an account from the dashboard. */
+export const linkCodes = pgTable('link_codes', {
+  code: text('code').primaryKey(),
+  userId: text('user_id').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
